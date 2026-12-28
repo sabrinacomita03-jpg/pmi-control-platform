@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PMI Control Platform — Controllo Aziendale Intelligente</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0F172A">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="PMI Control">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230F172A'/%3E%3Cpath d='M16 42V28h8v14zm12 0V20h8v22zm12 0V32h8v10z' fill='%2338BDF8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css?v=2">
+  <script defer src="/static/vendor/chart.umd.min.js"></script>
+</head>
+<body>
+  <!-- AUTH VIEW -->
+  <div id="authScreen" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="logo-mark">PC</div>
+        <div>
+          <h1>PMI Control Platform</h1>
+          <p>Assistente intelligente al controllo di gestione per PMI italiane</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs">
+        <button id="authTabLogin" class="auth-tab active" type="button">Accedi</button>
+        <button id="authTabRegister" class="auth-tab" type="button">Registra Nuova Azienda</button>
+      </div>
+
+      <form id="loginForm" class="auth-form">
+        <label class="field">
+          <span>Email</span>
+          <input id="loginEmail" type="email" value="admin@posellaworld.it" required autocomplete="username">
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="loginPassword" type="password" value="Posella2026!" required autocomplete="current-password">
+        </label>
+        <button class="btn btn-primary btn-full" type="submit">Accedi a POSELLA WORLD S.r.l.</button>
+        <div class="auth-hint">
+          <strong>Primo tenant preconfigurato:</strong> <code>POSELLA WORLD S.r.l.</code> (unica S.r.l.) · zero dati contabili inventati · Vault Obsidian separato già collegato.
+        </div>
+      </form>
+
+      <form id="registerForm" class="auth-form hidden">
+        <div class="grid-2">
+          <label class="field">
+            <span>Nome e Cognome</span>
+            <input id="regFullName" type="text" required placeholder="Mario Rossi">
+          </label>
+          <label class="field">
+            <span>Email aziendale</span>
+            <input id="regEmail" type="email" required placeholder="admin@azienda.it">
+          </label>
+        </div>
+        <div class="grid-2">
+          <label class="field">
+            <span>Password (min. 8 caratteri)</span>
+            <input id="regPassword" type="password" required minlength="8">
+          </label>
+          <label class="field">
+            <span>Nome Azienda</span>
+            <input id="regCompanyName" type="text" required placeholder="La Mia Azienda Srl">
+          </label>
+        </div>
+        <div class="grid-2">
+          <label class="field">
+            <span>Partita IVA (opzionale)</span>
+            <input id="regVat" type="text" placeholder="01234567890">
+          </label>
+          <label class="field">
+            <span>Regime IVA</span>
+            <select id="regVatRegime">
+              <option value="quarterly">Trimestrale</option>
+              <option value="monthly">Mensile</option>
+            </select>
+          </label>
+        </div>
+        <label class="checkbox-field">
+          <input id="regGdpr" type="checkbox" checked required>
+          <span>Acconsento al trattamento dei dati aziendali in conformità al GDPR.</span>
+        </label>
+        <button class="btn btn-primary btn-full" type="submit">Crea Ambiente Aziendale Isolato</button>
+      </form>
+      <div id="authError" class="inline-error hidden"></div>
+      <div style="margin-top:14px;text-align:center">
+        <button id="authInstallBtn" class="btn btn-ghost btn-sm" type="button">💻 Installa o scarica sul Computer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN APP SHELL -->
+  <div id="appShell" class="app-shell hidden">
+    <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="logo-mark">PC</div>
+        <div class="sidebar-brand-text">
+          <strong id="sidebarCompanyName">POSELLA WORLD S.r.l.</strong>
+          <span id="sidebarUserRole">Owner · Controllo PMI</span>
+        </div>
+      </div>
+
+      <nav id="mainNav" class="sidebar-nav">
+        <button class="nav-item active" data-view="dashboard"><span>📊</span>Dashboard</button>
+        <button class="nav-item" data-view="documents"><span>📥</span>Documenti & Onboarding</button>
+        <button class="nav-item" data-view="vat"><span>🧾</span>Controllo IVA & AdE</button>
+        <button class="nav-item" data-view="margins"><span>📈</span>Margini & Ricarichi</button>
+        <button class="nav-item" data-view="costs"><span>🏷️</span>Costi Fissi & Variabili</button>
+        <button class="nav-item" data-view="cashflow"><span>💶</span>Cash Flow & Liquidità</button>
+        <button class="nav-item" data-view="dailycash"><span>💵</span>Prima Nota Cassa</button>
+        <button class="nav-item" data-view="staff"><span>👥</span>Personale & Ore</button>
+        <button class="nav-item" data-view="compare"><span>⚖️</span>Confronto Annuale</button>
+        <button class="nav-item" data-view="alerts"><span>🤖</span>AI Alert & Macro <span id="navAlertBadge" class="badge-count hidden">0</span></button>
+        <button class="nav-item" data-view="obsidian"><span>🧠</span>Second Brain Obsidian</button>
+        <button class="nav-item" data-view="settings"><span>⚙️</span>Azienda & Sicurezza</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="zero-cost-pill">🟢 Open Source · €0 / locale</div>
+        <button id="installDesktopBtn" class="btn btn-secondary btn-sm btn-full" type="button">💻 Installa sul Computer</button>
+        <button id="logoutBtn" class="btn btn-ghost btn-sm btn-full" type="button">Esci</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobileMenuBtn" class="icon-btn mobile-only" type="button" aria-label="Menu">☰</button>
+          <div>
+            <h2 id="viewTitle">Dashboard Principale</h2>
+            <p id="viewSubtitle" class="topbar-sub">Panoramica economica, finanziaria e operativa dell'azienda</p>
+          </div>
+        </div>
+        <div class="topbar-controls">
+          <select id="globalUnitSelect" class="control-select hidden" title="Filtra per centro operativo"></select>
+          <select id="globalYearSelect" class="control-select" title="Anno di esercizio">
+            <option value="2026">2026</option>
+            <option value="2025">2025</option>
+            <option value="2027">2027</option>
+          </select>
+          <button id="exportExcelBtn" class="btn btn-secondary btn-sm" type="button">⬇ Excel</button>
+          <button id="exportPdfBtn" class="btn btn-secondary btn-sm" type="button">⬇ PDF</button>
+          <button id="alertsBellBtn" class="icon-btn" type="button" title="Alert AI">🔔<span id="bellBadge" class="dot-badge hidden">0</span></button>
+        </div>
+      </header>
+
+      <main id="viewContainer" class="view-container">
+        <div class="loading-state">Caricamento dati...</div>
+      </main>
+    </div>
+  </div>
+
+  <div id="installModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="installModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="installModalTitle">Installa o Scarica sul Computer</h3>
+          <p>Usa la piattaforma come un vero programma sul desktop — senza creare un'app nativa</p>
+        </div>
+        <button id="closeInstallModalBtn" class="icon-btn" type="button" aria-label="Chiudi">✕</button>
+      </div>
+
+      <div class="install-option">
+        <h4>1. Web App dal Browser (Consigliato · €0)</h4>
+        <p>Si apre in una finestra dedicata con icona nel Dock/Menu Start e si aggiorna sempre da sola.</p>
+        <button id="pwaPromptBtn" class="btn btn-primary btn-sm hidden" type="button" style="margin-bottom:8px">⚡ Installa subito come Web App</button>
+        <ul class="install-steps">
+          <li><strong>Chrome / Edge (Mac & Windows):</strong> clicca l'icona di installazione nella barra indirizzi → <em>Installa PMI Control</em>.</li>
+          <li><strong>Safari (macOS):</strong> menu <em>File → Aggiungi al Dock</em>.</li>
+          <li><strong>Smartphone / Tablet:</strong> <em>Condividi → Aggiungi alla schermata Home</em>.</li>
+        </ul>
+      </div>
+
+      <div class="install-option">
+        <h4>2. Collegamento Rapido 1-Clic sul Desktop</h4>
+        <p>Scarica un piccolo file da salvare sul Desktop per aprire subito la piattaforma con doppio clic.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <a class="btn btn-secondary btn-sm" href="/api/download/shortcut/mac" download="PMI_Control_Platform.webloc">⬇ Collegamento Mac (.webloc)</a>
+          <a class="btn btn-secondary btn-sm" href="/api/download/shortcut/windows" download="PMI_Control_Platform.url">⬇ Collegamento Windows (.url)</a>
+        </div>
+      </div>
+
+      <div class="install-option">
+        <h4>3. Pacchetto Portabile del Software (.zip)</h4>
+        <p>Contiene <strong>solo il programma pulito</strong> (con <code>start.sh</code> per Mac e <code>start_windows.bat</code> per Windows), senza alcun database privato, fattura o password salvata.</p>
+        <a class="btn btn-primary btn-sm" href="/api/download/portable-bundle" download="PMI_Control_Platform_Portable.zip">⬇ Scarica Software Portabile (.zip)</a>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+  <script src="/static/app.js?v=2"></script>
+</body>
+</html>

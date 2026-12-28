@@ -1,0 +1,26 @@
+{
+  "name": "PMI Control Platform — Controllo Aziendale Intelligente",
+  "short_name": "PMI Control",
+  "description": "Assistente intelligente al controllo di gestione per PMI italiane (100% open source).",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F8FAFC",
+  "theme_color": "#0F172A",
+  "lang": "it",
+  "icons": [
+    {
+      "src": "/static/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

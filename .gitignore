@@ -1,0 +1,23 @@
+# Dati locali privati, database e chiavi cifrate (MAI caricare su GitHub)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.key
+*.enc
+.env
+.env.*
+
+# Ambiente virtuale e cache Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# File temporanei di sistema e script generati localmente
+.DS_Store
+*.log
+run_background.vbs
