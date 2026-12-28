@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: pmi-control-platform
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PMI_SECRET_KEY
+        generateValue: true

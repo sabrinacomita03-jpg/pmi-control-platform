@@ -9,7 +9,21 @@ Piattaforma intelligente, gratuita (**€0 / 100% open source**) e multi-azienda
 
 ---
 
-## ⬇ Download Diretto (Pronto per Mac & Windows)
+## 🚀 Apri subito online senza scaricare ZIP (Consigliato · €0)
+
+Per avere un **link HTTPS subito utilizzabile da qualsiasi computer o telefono** (senza scaricare file né installare Python), pubblica la piattaforma in 1 clic su Render (piano gratuito €0):
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sabrinacomita03-jpg/pmi-control-platform)
+
+1. Clicca **Deploy to Render** qui sopra e accedi con il tuo account GitHub.
+2. Conferma la creazione del servizio gratuito (`plan: free`).
+3. Dopo ~2 minuti ricevi il tuo link HTTPS permanente `https://pmi-control-platform-xxxx.onrender.com`: chiunque lo apre la usa subito e può salvarla nel Dock / Menu Start / Home come Web App!
+
+*(Nota: sul piano gratuito di Render il disco locale si azzera ad ogni riavvio; per conservare i dati in modo permanente in produzione collega un database PostgreSQL gratuito tramite la variabile `DATABASE_URL`.)*
+
+---
+
+## ⬇ Download Diretto (Uso Locale su Mac & Windows)
 
 **[Scarica il pacchetto completo (.zip)](https://github.com/sabrinacomita03-jpg/pmi-control-platform/archive/refs/heads/main.zip)**
 

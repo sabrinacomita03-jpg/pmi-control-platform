@@ -12,14 +12,20 @@ UPLOADS_DIR = DATA_DIR / "uploads"
 BACKUPS_DIR = DATA_DIR / "backups"
 FRONTEND_DIR = BASE_DIR / "frontend"
 
+_LOCAL_VAULT = Path("/Users/sabrinacomita/.gemini/antigravity/scratch/posella-world-vault")
 DEFAULT_VAULT_PATH = os.environ.get(
     "PMI_DEFAULT_VAULT_PATH",
-    "/Users/sabrinacomita/.gemini/antigravity/scratch/posella-world-vault",
+    str(_LOCAL_VAULT) if _LOCAL_VAULT.exists() else None,
 )
 
-DATABASE_URL = os.environ.get(
+_RAW_DATABASE_URL = os.environ.get(
     "DATABASE_URL",
     f"sqlite:///{DATA_DIR / 'pmi_control.db'}",
+)
+DATABASE_URL = (
+    _RAW_DATABASE_URL.replace("postgres://", "postgresql://", 1)
+    if _RAW_DATABASE_URL.startswith("postgres://")
+    else _RAW_DATABASE_URL
 )
 
 SECRET_KEY_PATH = DATA_DIR / ".secret_key"
