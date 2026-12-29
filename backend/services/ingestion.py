@@ -1033,6 +1033,23 @@ def _apply_item_to_db(db: Session, company: Company, doc: UploadedDocument, item
         )
         db.add(wh)
         db.flush()
+        if cost > 0:
+            db.add(CostEntry(
+                company_id=company.id,
+                business_unit_id=wh.business_unit_id,
+                document_id=doc.id,
+                cost_type="fixed",
+                category="Stipendi",
+                description=f"Ore lavorate — {emp.full_name} ({r2(ord_h)}h ord., {r2(ot_h)}h straord.)",
+                supplier=emp.full_name,
+                entry_date=wh.work_date,
+                amount_net=cost,
+                vat_rate=Decimal("0.00"),
+                vat_amount=Decimal("0.00"),
+                amount_gross=cost,
+                classification_source="auto",
+                notes=f"__work_hour_id:{wh.id}",
+            ))
         item.status = "confirmed"
         return wh.id
 

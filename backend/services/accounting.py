@@ -328,17 +328,20 @@ def _compute_liquidity_snapshot(
     cm_q = db.query(CashMovement).filter(CashMovement.company_id == company_id)
     inv_q = db.query(Invoice).filter(Invoice.company_id == company_id)
     sched_q = db.query(ScheduledPayment).filter(ScheduledPayment.company_id == company_id)
+    dc_q = db.query(DailyCashRegister).filter(DailyCashRegister.company_id == company_id)
 
     if business_unit_id is not None:
         acc_q = acc_q.filter(CashAccount.business_unit_id == business_unit_id)
         cm_q = cm_q.filter(CashMovement.business_unit_id == business_unit_id)
         inv_q = inv_q.filter(Invoice.business_unit_id == business_unit_id)
         sched_q = sched_q.filter(ScheduledPayment.business_unit_id == business_unit_id)
+        dc_q = dc_q.filter(DailyCashRegister.business_unit_id == business_unit_id)
 
     accounts = acc_q.all()
     movements = cm_q.all()
     invoices = inv_q.all()
     scheduled = sched_q.all()
+    daily_cash_rows = dc_q.all()
 
     has_accounts = len(accounts) > 0
     opening_total = sum((D(a.opening_balance) for a in accounts), Decimal("0"))
@@ -349,14 +352,18 @@ def _compute_liquidity_snapshot(
     mov_in = sum((D(m.amount) for m in movements if m.direction == "inflow"), Decimal("0"))
     mov_out = sum((D(m.amount) for m in movements if m.direction == "outflow"), Decimal("0"))
 
+    dc_cash_in = sum((D(r.cash_in) for r in daily_cash_rows), Decimal("0"))
+    dc_elec_in = sum((D(r.electronic_in) for r in daily_cash_rows), Decimal("0"))
+    dc_cash_out = sum((D(r.cash_out) for r in daily_cash_rows), Decimal("0"))
+
     bank_net = sum(
         (D(m.amount) if m.direction == "inflow" else -D(m.amount) for m in movements if acc_types.get(m.cash_account_id) == "bank"),
         Decimal("0"),
-    )
+    ) + dc_elec_in
     cash_net = sum(
         (D(m.amount) if m.direction == "inflow" else -D(m.amount) for m in movements if acc_types.get(m.cash_account_id) == "cash"),
         Decimal("0"),
-    )
+    ) + dc_cash_in - dc_cash_out
 
     receivables = sum(
         (max(Decimal("0"), D(i.total_amount) - D(i.paid_amount)) for i in invoices if i.direction == "sale" and i.payment_status != "paid"),
@@ -371,10 +378,10 @@ def _compute_liquidity_snapshot(
     sched_out = sum((D(s.amount) for s in scheduled if s.direction == "outflow" and s.status != "paid"), Decimal("0"))
 
     return {
-        "has_liquidity_data": has_accounts or len(movements) > 0,
+        "has_liquidity_data": has_accounts or len(movements) > 0 or len(daily_cash_rows) > 0,
         "has_accounts": has_accounts,
         "accounts_count": len(accounts),
-        "liquidity_available": r2(opening_total + mov_in - mov_out),
+        "liquidity_available": r2(opening_total + mov_in - mov_out + dc_cash_in + dc_elec_in - dc_cash_out),
         "bank_balance": r2(bank_opening + bank_net),
         "cash_balance": r2(cash_opening + cash_net),
         "receivables": r2(receivables + sched_in if not invoices and scheduled else receivables),
@@ -970,6 +977,9 @@ def compute_costs_report(
                 "amount_gross": float(r2(D(c.amount_gross))),
                 "classification_source": c.classification_source,
                 "data_quality": c.data_quality,
+                "linked_to_staff": "__work_hour_id:" in (c.notes or ""),
+                "linked_to_cash": "__cm_id:" in (c.notes or ""),
+                "linked_to_invoice": c.invoice_id is not None,
             }
             for c in entries[:200]
         ],
@@ -1029,7 +1039,10 @@ def compute_cashflow_report(
             ev_date = max(today, s.due_date)
             horizon_events[ev_date] += D(s.amount) if s.direction == "inflow" else -D(s.amount)
 
+    linked_sched_inv_ids = {s.invoice_id for s in scheduled if s.invoice_id is not None}
     for inv in invoices:
+        if inv.id in linked_sched_inv_ids:
+            continue
         if inv.payment_status != "paid" and inv.due_date and inv.due_date <= today + timedelta(days=90):
             rem = max(Decimal("0"), D(inv.total_amount) - D(inv.paid_amount))
             if rem > 0:
@@ -1143,12 +1156,24 @@ def compute_staff_report(
         WorkHourEntry.work_date >= y_start,
         WorkHourEntry.work_date <= y_end,
     )
+    payroll_cost_q = db.query(CostEntry).filter(
+        CostEntry.company_id == company_id,
+        CostEntry.entry_date >= y_start,
+        CostEntry.entry_date <= y_end,
+        CostEntry.category.in_(("Stipendi", "Contributi")),
+    )
     if business_unit_id is not None:
         emp_q = emp_q.filter(Employee.business_unit_id == business_unit_id)
         wh_q = wh_q.filter(WorkHourEntry.business_unit_id == business_unit_id)
+        payroll_cost_q = payroll_cost_q.filter(CostEntry.business_unit_id == business_unit_id)
 
     employees = emp_q.all()
+    emp_names = {e.id: e.full_name for e in employees}
     hours_entries = wh_q.order_by(WorkHourEntry.work_date.desc()).all()
+    manual_payroll_costs = sum(
+        (D(c.amount_net) for c in payroll_cost_q.all() if "__work_hour_id:" not in (c.notes or "")),
+        Decimal("0"),
+    )
     units = {u.id: u.name for u in db.query(BusinessUnit).filter(BusinessUnit.company_id == company_id).all()}
 
     by_emp: Dict[int, Dict[str, Decimal]] = defaultdict(lambda: {"ord": Decimal("0"), "ot": Decimal("0"), "cost": Decimal("0")})
@@ -1158,8 +1183,9 @@ def compute_staff_report(
         by_emp[h.employee_id]["cost"] += D(h.total_cost)
 
     total_hours = yr["total_hours"]
-    total_cost = yr["staff_cost_hours"]
-    avg_hourly_cost = (total_cost / total_hours) if total_hours > 0 else None
+    hours_cost = yr["staff_cost_hours"]
+    total_cost = r2(hours_cost + manual_payroll_costs)
+    avg_hourly_cost = (hours_cost / total_hours) if total_hours > 0 else None
     personnel_pct_rev = ((total_cost / yr["revenue_net"]) * Decimal("100")) if yr["revenue_net"] > 0 and total_cost > 0 else None
     rev_per_hour = (yr["revenue_net"] / total_hours) if total_hours > 0 and yr["revenue_net"] > 0 else None
     margin_per_hour = (yr["operating_margin"] / total_hours) if total_hours > 0 and yr["revenue_net"] > 0 else None
@@ -1193,17 +1219,20 @@ def compute_staff_report(
             "overtime_hours": float(yr["overtime_hours"]),
             "total_hours": float(total_hours),
             "personnel_cost": float(total_cost),
+            "hours_cost": float(r2(hours_cost)),
+            "manual_payroll_costs": float(r2(manual_payroll_costs)),
             "avg_hourly_cost": to_num(avg_hourly_cost),
             "personnel_incidence_pct": to_num(personnel_pct_rev),
             "revenue_per_hour": to_num(rev_per_hour),
             "operating_margin_per_hour": to_num(margin_per_hour),
-            "status": "actual" if hours_entries else "missing",
+            "status": "actual" if (hours_entries or manual_payroll_costs > 0) else "missing",
         },
         "employees": emp_rows,
         "recent_entries": [
             {
                 "id": h.id,
                 "employee_id": h.employee_id,
+                "employee_name": emp_names.get(h.employee_id, "Dipendente"),
                 "work_date": h.work_date.isoformat(),
                 "ordinary_hours": float(r2(D(h.ordinary_hours))),
                 "overtime_hours": float(r2(D(h.overtime_hours))),
@@ -1578,12 +1607,13 @@ def compute_daily_cash_register(
         dc_q = dc_q.filter(DailyCashRegister.business_unit_id == business_unit_id)
         snap_q = snap_q.filter(MonthlySnapshot.business_unit_id == business_unit_id)
 
-    by_day: Dict[int, Dict[str, Any]] = defaultdict(lambda: {"cash_in": Decimal("0"), "electronic_in": Decimal("0"), "cash_out": Decimal("0"), "notes": []})
+    by_day: Dict[int, Dict[str, Any]] = defaultdict(lambda: {"cash_in": Decimal("0"), "electronic_in": Decimal("0"), "cash_out": Decimal("0"), "notes": [], "ids": []})
     for r in dc_q.all():
         d_num = r.entry_date.day
         by_day[d_num]["cash_in"] += D(r.cash_in)
         by_day[d_num]["electronic_in"] += D(r.electronic_in)
         by_day[d_num]["cash_out"] += D(r.cash_out)
+        by_day[d_num]["ids"].append(r.id)
         if r.notes:
             by_day[d_num]["notes"].append(r.notes)
 
@@ -1596,7 +1626,7 @@ def compute_daily_cash_register(
     neg_days = 0
 
     for d_num in range(1, days_in_month + 1):
-        entry = by_day.get(d_num, {"cash_in": Decimal("0"), "electronic_in": Decimal("0"), "cash_out": Decimal("0"), "notes": []})
+        entry = by_day.get(d_num, {"cash_in": Decimal("0"), "electronic_in": Decimal("0"), "cash_out": Decimal("0"), "notes": [], "ids": []})
         c_in = r2(entry["cash_in"])
         e_in = r2(entry["electronic_in"])
         c_out = r2(entry["cash_out"])
@@ -1623,6 +1653,7 @@ def compute_daily_cash_register(
             "control_status": "ATTENZIONE CASSA NEGATIVA" if is_neg else "OK",
             "is_negative": is_neg,
             "notes": " | ".join(entry["notes"]) if entry["notes"] else None,
+            "entry_ids": entry["ids"],
         })
 
     # Annual summary across 12 months

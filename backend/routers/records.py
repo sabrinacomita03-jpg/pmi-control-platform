@@ -156,6 +156,36 @@ def create_invoice(
             amount_gross=total,
             classification_source="auto",
         ))
+
+    # Sync invoice payment / due date into Cash Flow & Scheduled Payments
+    if inv.payment_status == "paid" and paid > 0:
+        db.add(CashMovement(
+            company_id=cid,
+            business_unit_id=bu_id,
+            invoice_id=inv.id,
+            direction="inflow" if inv.direction == "sale" else "outflow",
+            movement_date=inv.paid_date or inv.invoice_date,
+            amount=paid,
+            category="Incasso fattura" if inv.direction == "sale" else "Pagamento fornitore",
+            counterparty=inv.counterparty_name,
+            description=f"Fatt. {inv.invoice_number} — {inv.counterparty_name}",
+        ))
+    elif inv.payment_status != "paid" and inv.due_date:
+        rem = max(Decimal("0.00"), total - paid)
+        if rem > 0:
+            db.add(ScheduledPayment(
+                company_id=cid,
+                business_unit_id=bu_id,
+                invoice_id=inv.id,
+                direction="inflow" if inv.direction == "sale" else "outflow",
+                due_date=inv.due_date,
+                amount=rem,
+                category="Scadenza fattura",
+                counterparty=inv.counterparty_name,
+                description=f"Fatt. {inv.invoice_number} — {inv.counterparty_name}",
+                status="pending",
+            ))
+
     log_audit(db, cid, ctx["user"].id, "create_invoice", "invoice", inv.id)
     db.commit()
     return {"ok": True, "id": inv.id}
@@ -179,6 +209,57 @@ def update_invoice_payment(
     elif body.paid_amount is not None:
         inv.paid_amount = r2(D(body.paid_amount))
         inv.paid_date = body.paid_date
+
+    # Sync linked ScheduledPayment and CashMovement
+    scheds = db.query(ScheduledPayment).filter(ScheduledPayment.company_id == cid, ScheduledPayment.invoice_id == inv.id).all()
+    if inv.payment_status == "paid":
+        for sp in scheds:
+            sp.status = "paid"
+    else:
+        rem = max(Decimal("0.00"), D(inv.total_amount) - D(inv.paid_amount))
+        for sp in scheds:
+            sp.status = "pending"
+            sp.amount = rem
+
+    existing_cm = db.query(CashMovement).filter(CashMovement.company_id == cid, CashMovement.invoice_id == inv.id).first()
+    if D(inv.paid_amount) > 0:
+        if existing_cm:
+            existing_cm.amount = r2(D(inv.paid_amount))
+            existing_cm.movement_date = inv.paid_date or date.today()
+        else:
+            db.add(CashMovement(
+                company_id=cid,
+                business_unit_id=inv.business_unit_id,
+                invoice_id=inv.id,
+                direction="inflow" if inv.direction == "sale" else "outflow",
+                movement_date=inv.paid_date or date.today(),
+                amount=r2(D(inv.paid_amount)),
+                category="Incasso fattura" if inv.direction == "sale" else "Pagamento fornitore",
+                counterparty=inv.counterparty_name,
+                description=f"Fatt. {inv.invoice_number} — {inv.counterparty_name}",
+            ))
+    elif existing_cm:
+        db.delete(existing_cm)
+
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/invoices/{invoice_id}")
+def delete_invoice(
+    invoice_id: int,
+    ctx: Dict[str, Any] = Depends(require_role("owner", "manager", "accountant")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cid = ctx["company"].id
+    inv = db.query(Invoice).filter(Invoice.id == invoice_id, Invoice.company_id == cid).first()
+    if not inv:
+        raise HTTPException(status_code=404, detail="Fattura non trovata.")
+    db.query(CostEntry).filter(CostEntry.company_id == cid, CostEntry.invoice_id == inv.id).delete()
+    db.query(CashMovement).filter(CashMovement.company_id == cid, CashMovement.invoice_id == inv.id).delete()
+    db.query(ScheduledPayment).filter(ScheduledPayment.company_id == cid, ScheduledPayment.invoice_id == inv.id).delete()
+    log_audit(db, cid, ctx["user"].id, "delete_invoice", "invoice", inv.id, {"number": inv.invoice_number})
+    db.delete(inv)
     db.commit()
     return {"ok": True}
 
@@ -194,6 +275,7 @@ class CostCreate(BaseModel):
     amount_net: float
     vat_rate: float = 22.0
     notes: Optional[str] = None
+    record_cash_outflow: bool = False
 
 
 class CostUpdate(BaseModel):
@@ -217,6 +299,8 @@ def create_cost(
     net = r2(D(body.amount_net))
     rate = r2(D(body.vat_rate))
     vat = r2(net * rate / Decimal("100"))
+    gross = r2(net + vat)
+    user_notes = (body.notes or "").strip()
     cost = CostEntry(
         company_id=cid,
         business_unit_id=bu_id,
@@ -228,15 +312,62 @@ def create_cost(
         amount_net=net,
         vat_rate=rate,
         vat_amount=vat,
-        amount_gross=r2(net + vat),
+        amount_gross=gross,
         classification_source=src,
-        notes=body.notes,
+        notes=user_notes or None,
     )
     db.add(cost)
     db.flush()
+
+    if body.record_cash_outflow and gross > 0:
+        cm = CashMovement(
+            company_id=cid,
+            business_unit_id=bu_id,
+            direction="outflow",
+            movement_date=body.entry_date,
+            amount=gross,
+            category=cat,
+            counterparty=body.supplier,
+            description=f"Spesa: {body.description.strip()}",
+        )
+        db.add(cm)
+        db.flush()
+        tag = f"__cm_id:{cm.id}"
+        cost.notes = f"{user_notes}\n{tag}".strip() if user_notes else tag
+
     log_audit(db, cid, ctx["user"].id, "create_cost", "cost", cost.id)
     db.commit()
     return {"ok": True, "id": cost.id, "cost_type": ct, "category": cat, "classification_source": src}
+
+
+@router.delete("/costs/{cost_id}")
+def delete_cost(
+    cost_id: int,
+    ctx: Dict[str, Any] = Depends(require_role("owner", "manager", "accountant")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    import re as _re
+    cid = ctx["company"].id
+    cost = db.query(CostEntry).filter(CostEntry.id == cost_id, CostEntry.company_id == cid).first()
+    if not cost:
+        raise HTTPException(status_code=404, detail="Costo non trovato.")
+    notes = cost.notes or ""
+    m_wh = _re.search(r"__work_hour_id:(\d+)", notes)
+    if m_wh:
+        wh_id = int(m_wh.group(1))
+        wh = db.query(WorkHourEntry).filter(WorkHourEntry.id == wh_id, WorkHourEntry.company_id == cid).first()
+        if wh:
+            db.delete(wh)
+    m_cm = _re.search(r"__cm_id:(\d+)", notes)
+    if m_cm:
+        cm_id = int(m_cm.group(1))
+        cm = db.query(CashMovement).filter(CashMovement.id == cm_id, CashMovement.company_id == cid).first()
+        if cm:
+            db.delete(cm)
+    log_audit(db, cid, ctx["user"].id, "delete_cost", "cost", cost.id, {"description": cost.description})
+    db.delete(cost)
+    db.commit()
+    return {"ok": True}
 
 
 @router.patch("/costs/{cost_id}")
@@ -346,6 +477,23 @@ def move_inventory(
     return {"ok": True, "stock_qty": float(p.stock_qty)}
 
 
+@router.delete("/products/{product_id}")
+def delete_product(
+    product_id: int,
+    ctx: Dict[str, Any] = Depends(require_role("owner", "manager", "accountant")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cid = ctx["company"].id
+    p = db.query(Product).filter(Product.id == product_id, Product.company_id == cid).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Prodotto non trovato.")
+    db.query(InventoryMovement).filter(InventoryMovement.company_id == cid, InventoryMovement.product_id == p.id).delete()
+    log_audit(db, cid, ctx["user"].id, "delete_product", "product", p.id, {"name": p.name})
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
 # --- CASH FLOW ---
 class CashAccountCreate(BaseModel):
     business_unit_id: Optional[int] = None
@@ -422,6 +570,22 @@ def create_cash_movement(
     return {"ok": True, "id": cm.id}
 
 
+@router.delete("/cash-movements/{movement_id}")
+def delete_cash_movement(
+    movement_id: int,
+    ctx: Dict[str, Any] = Depends(require_role("owner", "manager", "accountant")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cid = ctx["company"].id
+    cm = db.query(CashMovement).filter(CashMovement.id == movement_id, CashMovement.company_id == cid).first()
+    if not cm:
+        raise HTTPException(status_code=404, detail="Movimento non trovato.")
+    log_audit(db, cid, ctx["user"].id, "delete_cash_movement", "cash_movement", cm.id)
+    db.delete(cm)
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/scheduled-payments")
 def create_scheduled_payment(
     body: ScheduledPaymentCreate,
@@ -443,6 +607,22 @@ def create_scheduled_payment(
     db.add(sp)
     db.commit()
     return {"ok": True, "id": sp.id}
+
+
+@router.delete("/scheduled-payments/{payment_id}")
+def delete_scheduled_payment(
+    payment_id: int,
+    ctx: Dict[str, Any] = Depends(require_role("owner", "manager", "accountant")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cid = ctx["company"].id
+    sp = db.query(ScheduledPayment).filter(ScheduledPayment.id == payment_id, ScheduledPayment.company_id == cid).first()
+    if not sp:
+        raise HTTPException(status_code=404, detail="Scadenza non trovata.")
+    log_audit(db, cid, ctx["user"].id, "delete_scheduled_payment", "scheduled_payment", sp.id)
+    db.delete(sp)
+    db.commit()
+    return {"ok": True}
 
 
 # --- STAFF & HOURS ---
@@ -485,6 +665,26 @@ def create_employee(
     return {"ok": True, "id": emp.id}
 
 
+@router.delete("/employees/{employee_id}")
+def delete_employee(
+    employee_id: int,
+    ctx: Dict[str, Any] = Depends(require_role("owner", "manager")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cid = ctx["company"].id
+    emp = db.query(Employee).filter(Employee.id == employee_id, Employee.company_id == cid).first()
+    if not emp:
+        raise HTTPException(status_code=404, detail="Dipendente non trovato.")
+    wh_rows = db.query(WorkHourEntry).filter(WorkHourEntry.company_id == cid, WorkHourEntry.employee_id == emp.id).all()
+    for wh in wh_rows:
+        db.query(CostEntry).filter(CostEntry.company_id == cid, CostEntry.notes == f"__work_hour_id:{wh.id}").delete()
+        db.delete(wh)
+    log_audit(db, cid, ctx["user"].id, "delete_employee", "employee", emp.id, {"name": emp.full_name})
+    db.delete(emp)
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/work-hours")
 def create_work_hours(
     body: WorkHoursCreate,
@@ -498,9 +698,10 @@ def create_work_hours(
     ord_h = D(body.ordinary_hours)
     ot_h = D(body.overtime_hours)
     tot_cost = r2(ord_h * D(emp.hourly_cost_gross) + ot_h * D(emp.hourly_cost_gross) * D(emp.overtime_multiplier))
+    bu_id = _verify_bu(db, cid, body.business_unit_id) or emp.business_unit_id
     wh = WorkHourEntry(
         company_id=cid,
-        business_unit_id=_verify_bu(db, cid, body.business_unit_id) or emp.business_unit_id,
+        business_unit_id=bu_id,
         employee_id=emp.id,
         work_date=body.work_date,
         ordinary_hours=r2(ord_h),
@@ -509,8 +710,46 @@ def create_work_hours(
         notes=body.notes,
     )
     db.add(wh)
+    db.flush()
+
+    # Auto-sync work hours cost into Fixed Costs -> Stipendi (no double counting in staff report)
+    if tot_cost > 0:
+        db.add(CostEntry(
+            company_id=cid,
+            business_unit_id=bu_id,
+            cost_type="fixed",
+            category="Stipendi",
+            description=f"Ore lavorate — {emp.full_name} ({r2(ord_h)}h ord., {r2(ot_h)}h straord.)",
+            supplier=emp.full_name,
+            entry_date=wh.work_date,
+            amount_net=tot_cost,
+            vat_rate=Decimal("0.00"),
+            vat_amount=Decimal("0.00"),
+            amount_gross=tot_cost,
+            classification_source="auto",
+            notes=f"__work_hour_id:{wh.id}",
+        ))
+
+    log_audit(db, cid, ctx["user"].id, "create_work_hours", "work_hours", wh.id, {"employee": emp.full_name, "cost": float(tot_cost)})
     db.commit()
     return {"ok": True, "id": wh.id, "total_cost": float(tot_cost)}
+
+
+@router.delete("/work-hours/{entry_id}")
+def delete_work_hours(
+    entry_id: int,
+    ctx: Dict[str, Any] = Depends(require_role("owner", "manager", "accountant")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cid = ctx["company"].id
+    wh = db.query(WorkHourEntry).filter(WorkHourEntry.id == entry_id, WorkHourEntry.company_id == cid).first()
+    if not wh:
+        raise HTTPException(status_code=404, detail="Registrazione ore non trovata.")
+    db.query(CostEntry).filter(CostEntry.company_id == cid, CostEntry.notes == f"__work_hour_id:{wh.id}").delete()
+    log_audit(db, cid, ctx["user"].id, "delete_work_hours", "work_hours", wh.id)
+    db.delete(wh)
+    db.commit()
+    return {"ok": True}
 
 
 # --- DAILY CASH REGISTER (PRIMA NOTA CASSA) ---
@@ -564,6 +803,22 @@ def upsert_daily_cash(
     log_audit(db, cid, ctx["user"].id, "upsert_daily_cash", "daily_cash", rec.id, {"date": body.entry_date.isoformat()})
     db.commit()
     return {"ok": True, "id": rec.id}
+
+
+@router.delete("/daily-cash/{entry_id}")
+def delete_daily_cash(
+    entry_id: int,
+    ctx: Dict[str, Any] = Depends(require_role("owner", "manager", "accountant")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cid = ctx["company"].id
+    rec = db.query(DailyCashRegister).filter(DailyCashRegister.id == entry_id, DailyCashRegister.company_id == cid).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Riga cassa non trovata.")
+    log_audit(db, cid, ctx["user"].id, "delete_daily_cash", "daily_cash", rec.id)
+    db.delete(rec)
+    db.commit()
+    return {"ok": True}
 
 
 # --- DAILY VAT REGISTER (REGISTRO IVA GIORNALIERO) ---
@@ -642,6 +897,22 @@ def upsert_daily_vat(
     log_audit(db, cid, ctx["user"].id, "upsert_daily_vat", "daily_vat", rec.id, {"date": body.entry_date.isoformat()})
     db.commit()
     return {"ok": True, "id": rec.id, "sales_net": float(s_net), "sales_vat": float(s_vat), "purchases_vat": float(p_vat)}
+
+
+@router.delete("/daily-vat/{entry_id}")
+def delete_daily_vat(
+    entry_id: int,
+    ctx: Dict[str, Any] = Depends(require_role("owner", "manager", "accountant")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cid = ctx["company"].id
+    rec = db.query(DailyVatEntry).filter(DailyVatEntry.id == entry_id, DailyVatEntry.company_id == cid).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Riga IVA non trovata.")
+    log_audit(db, cid, ctx["user"].id, "delete_daily_vat", "daily_vat", rec.id)
+    db.delete(rec)
+    db.commit()
+    return {"ok": True}
 
 
 # --- MONTHLY SNAPSHOT (MAGAZZINO, AMMORTAMENTI, TFM, RIPORTO CASSA) ---

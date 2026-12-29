@@ -453,6 +453,52 @@ def run_tests() -> None:
                     assert not low.endswith((".db", ".key", ".enc", ".env", ".pyc")), f"Forbidden file in zip: {n}"
 
             print("ALL_18_TEST_GROUPS_PASSED")
+
+            # 19. Cross-module synchronization (no double counting) & cascade deletes
+            c_before = client.get("/api/analytics/costs?year=2026", headers=hdr_a).json()["summary"]["fixed_total"]
+            s_before = client.get("/api/analytics/staff?year=2026", headers=hdr_a).json()["summary"]["personnel_cost"]
+
+            # 19a. Work hours auto-sync to Fixed Costs -> Stipendi without double-counting in Staff report
+            emp2 = client.post("/api/records/employees", headers=hdr_a, json={"full_name": "Marco Test", "hourly_cost_gross": 20.0}).json()
+            wh2 = client.post("/api/records/work-hours", headers=hdr_a, json={"employee_id": emp2["id"], "work_date": "2026-08-10", "ordinary_hours": 10, "overtime_hours": 0}).json()
+            assert wh2["total_cost"] == 200.0
+            c_after_wh = client.get("/api/analytics/costs?year=2026", headers=hdr_a).json()
+            s_after_wh = client.get("/api/analytics/staff?year=2026", headers=hdr_a).json()["summary"]
+            assert round(c_after_wh["summary"]["fixed_total"] - c_before, 2) == 200.0
+            assert round(s_after_wh["personnel_cost"] - s_before, 2) == 200.0
+            assert any(e["linked_to_staff"] for e in c_after_wh["entries"])
+
+            # 19b. Manual Stipendi cost auto-syncs into Staff report
+            man_stip = client.post("/api/records/costs", headers=hdr_a, json={"cost_type": "fixed", "category": "Stipendi", "description": "Stipendio extra mensile", "entry_date": "2026-08-25", "amount_net": 500, "vat_rate": 0, "record_cash_outflow": True}).json()
+            s_after_man = client.get("/api/analytics/staff?year=2026", headers=hdr_a).json()["summary"]
+            assert round(s_after_man["personnel_cost"] - s_before, 2) == 700.0
+            assert round(s_after_man["manual_payroll_costs"], 2) == 500.0
+
+            # 19c. Deleting work hours cascades to linked CostEntry; deleting manual cost cascades to CashMovement
+            assert client.delete(f"/api/records/work-hours/{wh2['id']}", headers=hdr_a).status_code == 200
+            c_after_del_wh = client.get("/api/analytics/costs?year=2026", headers=hdr_a).json()["summary"]["fixed_total"]
+            assert round(c_after_del_wh - c_before, 2) == 500.0  # only manual stipend remains
+
+            cf_before_del_cost = client.get("/api/analytics/cashflow?year=2026", headers=hdr_a).json()["movements"]
+            assert any("Stipendio extra mensile" in (m["description"] or "") for m in cf_before_del_cost)
+            assert client.delete(f"/api/records/costs/{man_stip['id']}", headers=hdr_a).status_code == 200
+            cf_after_del_cost = client.get("/api/analytics/cashflow?year=2026", headers=hdr_a).json()["movements"]
+            assert not any("Stipendio extra mensile" in (m["description"] or "") for m in cf_after_del_cost)
+
+            # 19d. Invoice with due date -> ScheduledPayment -> mark paid -> CashMovement -> DELETE cascades cleanly
+            inv_sync = client.post("/api/records/invoices", headers=hdr_a, json={"direction": "sale", "invoice_number": "SYNC-99", "invoice_date": "2026-09-01", "due_date": "2026-09-30", "counterparty_name": "Cliente Sync", "taxable_amount": 300, "vat_rate": 22}).json()
+            cf1 = client.get("/api/analytics/cashflow?year=2026", headers=hdr_a).json()
+            assert any("SYNC-99" in (sp["description"] or "") for sp in cf1["scheduled_payments"])
+            assert client.patch(f"/api/records/invoices/{inv_sync['id']}/payment", headers=hdr_a, json={"payment_status": "paid"}).status_code == 200
+            cf2 = client.get("/api/analytics/cashflow?year=2026", headers=hdr_a).json()
+            assert any("SYNC-99" in (m["description"] or "") for m in cf2["movements"])
+            assert any("SYNC-99" in (sp["description"] or "") and sp["status"] == "paid" for sp in cf2["scheduled_payments"])
+            assert client.delete(f"/api/records/invoices/{inv_sync['id']}", headers=hdr_a).status_code == 200
+            cf3 = client.get("/api/analytics/cashflow?year=2026", headers=hdr_a).json()
+            assert not any("SYNC-99" in (m["description"] or "") for m in cf3["movements"])
+            assert not any("SYNC-99" in (sp["description"] or "") for sp in cf3["scheduled_payments"])
+
+            print("ALL_19_TEST_GROUPS_PASSED")
     finally:
         shutil.rmtree(TMP_ROOT, ignore_errors=True)
 

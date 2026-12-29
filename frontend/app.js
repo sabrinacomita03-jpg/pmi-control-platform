@@ -606,9 +606,9 @@
           <label class="field"><span>IVA acquisti (opz. €)</span><input name="purchases_vat" type="number" step="0.01" placeholder="Auto 22%"></label>
           <div style="align-self:end"><button class="btn btn-primary btn-full" type="submit">Salva Riga IVA</button></div>
         </form>
-        <div class="table-wrap"><table><thead><tr><th>Data</th><th class="num">Imponibile Vendite</th><th class="num">IVA Vendite</th><th class="num">Acquisti Netti</th><th class="num">IVA Acquisti</th></tr></thead><tbody>
-          ${(vat.daily_entries || []).length === 0 ? '<tr><td colspan="5" style="color:#64748B">Nessuna riga giornaliera per questo mese.</td></tr>' :
-            vat.daily_entries.map((r) => `<tr><td>${esc(r.entry_date)}</td><td class="num">${eur(r.sales_net)}</td><td class="num">${eur(r.sales_vat)}</td><td class="num">${eur(r.purchases_net)}</td><td class="num">${eur(r.purchases_vat)}</td></tr>`).join('')}
+        <div class="table-wrap"><table><thead><tr><th>Data</th><th class="num">Imponibile Vendite</th><th class="num">IVA Vendite</th><th class="num">Acquisti Netti</th><th class="num">IVA Acquisti</th><th>Azioni</th></tr></thead><tbody>
+          ${(vat.daily_entries || []).length === 0 ? '<tr><td colspan="6" style="color:#64748B">Nessuna riga giornaliera per questo mese.</td></tr>' :
+            vat.daily_entries.map((r) => `<tr><td>${esc(r.entry_date)}</td><td class="num">${eur(r.sales_net)}</td><td class="num">${eur(r.sales_vat)}</td><td class="num">${eur(r.purchases_net)}</td><td class="num">${eur(r.purchases_vat)}</td><td><button class="btn btn-danger btn-sm del-dvat-btn" data-id="${r.id}" title="Elimina riga">🗑️</button></td></tr>`).join('')}
         </tbody></table></div>
       </div>
 
@@ -621,8 +621,8 @@
 
       <div class="card">
         <div class="card-header"><h3>Registro Fatture (${invData.invoices.length})</h3></div>
-        <div class="table-wrap"><table><thead><tr><th>Data</th><th>N°</th><th>Tipo</th>${hasMultiUnits() ? '<th>Centro</th>' : ''}<th>Controparte</th><th class="num">Imponibile</th><th class="num">IVA</th><th class="num">Totale</th><th>Pagamento</th></tr></thead><tbody>
-          ${invData.invoices.length === 0 ? `<tr><td colspan="${hasMultiUnits() ? 9 : 8}" style="color:#64748B">Nessuna fattura registrata.</td></tr>` :
+        <div class="table-wrap"><table><thead><tr><th>Data</th><th>N°</th><th>Tipo</th>${hasMultiUnits() ? '<th>Centro</th>' : ''}<th>Controparte</th><th class="num">Imponibile</th><th class="num">IVA</th><th class="num">Totale</th><th>Pagamento</th><th>Azioni</th></tr></thead><tbody>
+          ${invData.invoices.length === 0 ? `<tr><td colspan="${hasMultiUnits() ? 10 : 9}" style="color:#64748B">Nessuna fattura registrata.</td></tr>` :
             invData.invoices.map((i) => `
               <tr>
                 <td>${esc(i.invoice_date)}</td><td>${esc(i.invoice_number)}</td>
@@ -630,6 +630,7 @@
                 ${hasMultiUnits() ? `<td>${esc(i.business_unit_name)}</td>` : ''}<td>${esc(i.counterparty_name)}</td>
                 <td class="num">${eur(i.taxable_amount)}</td><td class="num">${eur(i.vat_amount)} (${i.vat_rate}%)</td><td class="num"><strong>${eur(i.total_amount)}</strong></td>
                 <td>${i.payment_status === 'paid' ? statusPill('actual') + ' Pagata' : `<button class="btn btn-secondary btn-sm mark-paid-btn" data-id="${i.id}">Segna pagata</button>`}</td>
+                <td><button class="btn btn-danger btn-sm del-inv-btn" data-id="${i.id}" title="Elimina fattura e movimenti collegati">🗑️</button></td>
               </tr>
             `).join('')}
         </tbody></table></div>
@@ -656,8 +657,18 @@
 
     document.querySelectorAll('.mark-paid-btn').forEach((b) => b.addEventListener('click', async () => {
       await api(`/api/records/invoices/${b.dataset.id}/payment`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payment_status: 'paid' }) });
-      toast('Fattura segnata come pagata/incassata.');
+      toast('Fattura segnata come pagata e aggiornata in Cash Flow.');
       viewVat();
+    }));
+    document.querySelectorAll('.del-inv-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Eliminare questa fattura e i movimenti collegati in Costi/Cash Flow?')) return;
+      await api(`/api/records/invoices/${b.dataset.id}`, { method: 'DELETE' });
+      toast('Fattura eliminata.'); viewVat();
+    }));
+    document.querySelectorAll('.del-dvat-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Eliminare questa riga dal Registro IVA giornaliero?')) return;
+      await api(`/api/records/daily-vat/${b.dataset.id}`, { method: 'DELETE' });
+      toast('Riga IVA eliminata.'); viewVat();
     }));
 
     $('vatMonthSel')?.addEventListener('change', (e) => { state.selectedMonth = Number(e.target.value); viewVat(); });
@@ -812,14 +823,15 @@
 
       <div class="card">
         <div class="card-header"><h3>Marginalità per Prodotto & Giacenze (${data.products.length})</h3></div>
-        <div class="table-wrap"><table><thead><tr>${hasMultiUnits() ? '<th>Centro</th>' : ''}<th>Articolo</th><th>Categoria</th><th class="num">Costo</th><th class="num">Prezzo</th><th class="num">Ricarico %</th><th class="num">Margine %</th><th class="num">Prezzo Consigliato</th><th class="num">Giacenza</th></tr></thead><tbody>
-          ${data.products.length === 0 ? `<tr><td colspan="${hasMultiUnits() ? 9 : 8}" style="color:#64748B">Nessun prodotto registrato. Usa il form sopra o carica il CSV prodotti.</td></tr>` :
+        <div class="table-wrap"><table><thead><tr>${hasMultiUnits() ? '<th>Centro</th>' : ''}<th>Articolo</th><th>Categoria</th><th class="num">Costo</th><th class="num">Prezzo</th><th class="num">Ricarico %</th><th class="num">Margine %</th><th class="num">Prezzo Consigliato</th><th class="num">Giacenza</th><th>Azioni</th></tr></thead><tbody>
+          ${data.products.length === 0 ? `<tr><td colspan="${hasMultiUnits() ? 10 : 9}" style="color:#64748B">Nessun prodotto registrato. Usa il form sopra o carica il CSV prodotti.</td></tr>` :
             data.products.map((p) => `
               <tr class="${p.is_low_margin ? 'row-warn' : ''}">
                 ${hasMultiUnits() ? `<td>${esc(p.business_unit_name)}</td>` : ''}<td><strong>${esc(p.name)}</strong></td><td>${esc(p.category)}</td>
                 <td class="num">${eur(p.purchase_cost_net)}</td><td class="num">${eur(p.sale_price_net)}</td>
                 <td class="num">${pctPlain(p.markup_pct)}</td><td class="num"><strong>${pctPlain(p.margin_pct)}</strong></td>
                 <td class="num">${eur(p.suggested_sale_price_net)}</td><td class="num">${p.stock_qty}</td>
+                <td><button class="btn btn-danger btn-sm del-prod-btn" data-id="${p.id}" title="Elimina prodotto">🗑️</button></td>
               </tr>
             `).join('')}
         </tbody></table></div>
@@ -857,6 +869,11 @@
       toast('Prodotto aggiunto!');
       viewMargins();
     });
+    document.querySelectorAll('.del-prod-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Eliminare questo prodotto?')) return;
+      await api(`/api/records/products/${b.dataset.id}`, { method: 'DELETE' });
+      toast('Prodotto eliminato.'); viewMargins();
+    }));
 
     async function refreshBePricing() {
       const tp = $('beTargetProfit').value || 1500;
@@ -903,15 +920,35 @@
       </div>
 
       <div class="card">
-        <div class="card-header"><div><h3>Nuova Spesa / Costo</h3><p>Lasciando vuota la categoria viene classificata automaticamente</p></div></div>
+        <div class="card-header"><div><h3>Nuova Spesa / Costo</h3><p>Lasciando su <em>Auto</em> viene classificata automaticamente · <em>Stipendi</em> e <em>Contributi</em> aggiornano subito anche <strong>Personale & Ore</strong></p></div></div>
         <form id="costForm" class="grid-4">
           ${hasMultiUnits() ? `<label class="field"><span>Centro operativo</span><select name="business_unit_id">${unitOptionsHtml()}</select></label>` : ''}
-          <label class="field"><span>Descrizione</span><input name="description" required placeholder="Es. Bolletta Enel"></label>
-          <label class="field"><span>Fornitore</span><input name="supplier" placeholder="Es. Enel Energia"></label>
+          <label class="field"><span>Descrizione</span><input name="description" required placeholder="Es. Stipendio dicembre / Bolletta Enel"></label>
+          <label class="field"><span>Fornitore / Dipendente</span><input name="supplier" placeholder="Es. Enel Energia"></label>
           <label class="field"><span>Data</span><input name="entry_date" type="date" required value="${state.selectedYear}-12-01"></label>
+          <label class="field"><span>Categoria</span>
+            <select name="category">
+              <option value="">Auto</option>
+              <option value="Stipendi">Stipendi (aggiorna Personale)</option>
+              <option value="Contributi">Contributi (aggiorna Personale)</option>
+              <option value="Affitti">Affitti</option>
+              <option value="Assicurazioni">Assicurazioni</option>
+              <option value="Utenze ricorrenti">Utenze ricorrenti</option>
+              <option value="Canoni e abbonamenti">Canoni e abbonamenti</option>
+              <option value="Rate e finanziamenti">Rate e finanziamenti</option>
+              <option value="Acquisto merci">Acquisto merci</option>
+              <option value="Materie prime">Materie prime</option>
+              <option value="Trasporti">Trasporti</option>
+              <option value="Spedizioni">Spedizioni</option>
+              <option value="Provvigioni">Provvigioni</option>
+              <option value="Costi di produzione">Costi di produzione</option>
+              <option value="Altri costi variabili">Altri costi variabili</option>
+            </select>
+          </label>
           <label class="field"><span>Imponibile (€)</span><input name="amount_net" type="number" step="0.01" required></label>
           <label class="field"><span>IVA %</span><input name="vat_rate" type="number" value="22"></label>
           <label class="field"><span>Tipo (opz.)</span><select name="cost_type"><option value="">Auto</option><option value="fixed">Fisso</option><option value="variable">Variabile</option></select></label>
+          <label class="checkbox-field" style="align-self:end;padding-bottom:8px;grid-column:span 2"><input type="checkbox" name="record_cash_outflow"><span>Già pagata (registra anche uscita in Cash Flow)</span></label>
           <div style="align-self:end"><button class="btn btn-primary btn-full" type="submit">Registra Spesa</button></div>
         </form>
       </div>
@@ -930,22 +967,30 @@
       </div>
 
       <div class="card"><div class="card-header"><h3>Elenco Spese (${data.entries.length})</h3></div>
-        <div class="table-wrap"><table><thead><tr><th>Data</th>${hasMultiUnits() ? '<th>Centro</th>' : ''}<th>Tipo</th><th>Categoria</th><th>Descrizione</th><th class="num">Netto</th><th class="num">Lordo</th></tr></thead><tbody>
-          ${data.entries.map((e) => `<tr><td>${esc(e.entry_date)}</td>${hasMultiUnits() ? `<td>${esc(e.business_unit_name)}</td>` : ''}<td>${e.cost_type === 'fixed' ? 'Fisso' : 'Variabile'}</td><td>${esc(e.category)} <span style="font-size:0.7rem;color:#64748B">(${e.classification_source})</span></td><td>${esc(e.description)}</td><td class="num">${eur(e.amount_net)}</td><td class="num">${eur(e.amount_gross)}</td></tr>`).join('') || `<tr><td colspan="${hasMultiUnits() ? 7 : 6}" style="color:#64748B">Nessuna spesa registrata.</td></tr>`}
+        <div class="table-wrap"><table><thead><tr><th>Data</th>${hasMultiUnits() ? '<th>Centro</th>' : ''}<th>Tipo</th><th>Categoria</th><th>Descrizione</th><th class="num">Netto</th><th class="num">Lordo</th><th>Azioni</th></tr></thead><tbody>
+          ${data.entries.map((e) => `<tr><td>${esc(e.entry_date)}</td>${hasMultiUnits() ? `<td>${esc(e.business_unit_name)}</td>` : ''}<td>${e.cost_type === 'fixed' ? 'Fisso' : 'Variabile'}</td><td>${esc(e.category)} <span style="font-size:0.7rem;color:#64748B">(${e.linked_to_staff ? 'da ore' : esc(e.classification_source)})</span></td><td>${esc(e.description)}</td><td class="num">${eur(e.amount_net)}</td><td class="num">${eur(e.amount_gross)}</td><td><button class="btn btn-danger btn-sm del-cost-btn" data-id="${e.id}" title="Elimina spesa">🗑️</button></td></tr>`).join('') || `<tr><td colspan="${hasMultiUnits() ? 8 : 7}" style="color:#64748B">Nessuna spesa registrata.</td></tr>`}
         </tbody></table></div>
       </div>
     `;
 
     $('costForm').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const fd = Object.fromEntries(new FormData(e.target).entries());
+      const raw = new FormData(e.target);
+      const fd = Object.fromEntries(raw.entries());
       if (!fd.business_unit_id) delete fd.business_unit_id; else fd.business_unit_id = Number(fd.business_unit_id);
       if (!fd.cost_type) delete fd.cost_type;
+      if (!fd.category) delete fd.category;
+      fd.record_cash_outflow = raw.get('record_cash_outflow') === 'on';
       fd.amount_net = Number(fd.amount_net); fd.vat_rate = Number(fd.vat_rate);
       const r = await api('/api/records/costs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fd) });
-      toast(`Spesa salvata (${r.cost_type} → ${r.category}).`);
+      toast(`Spesa salvata (${r.cost_type} → ${r.category})${fd.record_cash_outflow ? ' + uscita in Cash Flow' : ''}.`);
       viewCosts();
     });
+    document.querySelectorAll('.del-cost-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Eliminare questa spesa (e l\'eventuale movimento/ore collegato)?')) return;
+      await api(`/api/records/costs/${b.dataset.id}`, { method: 'DELETE' });
+      toast('Spesa eliminata.'); viewCosts();
+    }));
   }
 
   // 6. CASH FLOW
@@ -994,6 +1039,20 @@
           </form>
         </div>
       </div>
+
+      ${(cf.movements.length || cf.scheduled_payments.length) ? `
+      <div class="grid-2">
+        <div class="card"><div class="card-header"><h3>Movimenti Effettivi (${cf.movements.length})</h3></div>
+          <div class="table-wrap"><table><thead><tr><th>Data</th><th>Tipo</th><th>Descrizione</th><th class="num">Importo</th><th>Azioni</th></tr></thead><tbody>
+            ${cf.movements.map((m) => `<tr><td>${esc(m.movement_date)}</td><td>${m.direction === 'inflow' ? 'Entrata' : 'Uscita'}</td><td>${esc(m.description || m.category)}</td><td class="num">${eur(m.amount)}</td><td><button class="btn btn-danger btn-sm del-cm-btn" data-id="${m.id}" title="Elimina movimento">🗑️</button></td></tr>`).join('') || '<tr><td colspan="5" style="color:#64748B">Nessun movimento.</td></tr>'}
+          </tbody></table></div>
+        </div>
+        <div class="card"><div class="card-header"><h3>Scadenze Future (${cf.scheduled_payments.length})</h3></div>
+          <div class="table-wrap"><table><thead><tr><th>Scadenza</th><th>Tipo</th><th>Descrizione</th><th class="num">Importo</th><th>Azioni</th></tr></thead><tbody>
+            ${cf.scheduled_payments.map((sp) => `<tr><td>${esc(sp.due_date)}</td><td>${sp.direction === 'inflow' ? 'Entrata' : 'Uscita'}</td><td>${esc(sp.description || sp.category)}</td><td class="num">${eur(sp.amount)}</td><td><button class="btn btn-danger btn-sm del-sp-btn" data-id="${sp.id}" title="Elimina scadenza">🗑️</button></td></tr>`).join('') || '<tr><td colspan="5" style="color:#64748B">Nessuna scadenza.</td></tr>'}
+          </tbody></table></div>
+        </div>
+      </div>` : ''}
     `;
 
     renderLineChart('cfForecastChart', cf.forecast_90d.map((p) => p.label), [
@@ -1025,6 +1084,16 @@
       await api('/api/records/scheduled-payments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fd) });
       toast('Scadenza aggiunta alla previsione.'); viewCashflow();
     });
+    document.querySelectorAll('.del-cm-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Eliminare questo movimento di cassa?')) return;
+      await api(`/api/records/cash-movements/${b.dataset.id}`, { method: 'DELETE' });
+      toast('Movimento eliminato.'); viewCashflow();
+    }));
+    document.querySelectorAll('.del-sp-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Eliminare questa scadenza?')) return;
+      await api(`/api/records/scheduled-payments/${b.dataset.id}`, { method: 'DELETE' });
+      toast('Scadenza eliminata.'); viewCashflow();
+    }));
   }
 
   // 6B. DAILY CASH REGISTER (PRIMA NOTA CASSA)
@@ -1076,7 +1145,7 @@
 
       <div class="card">
         <div class="card-header"><h3>Prima Nota — ${esc(data.month_name)} ${state.selectedYear}</h3></div>
-        <div class="table-wrap"><table><thead><tr><th>Giorno</th><th class="num">Contanti (€)</th><th class="num">Elettronici (€)</th><th class="num">Tot. Incassi</th><th class="num">Pagamenti Cont.</th><th class="num">Cassa Netta</th><th class="num">Cassa Progressiva</th><th>Controllo</th></tr></thead><tbody>
+        <div class="table-wrap"><table><thead><tr><th>Giorno</th><th class="num">Contanti (€)</th><th class="num">Elettronici (€)</th><th class="num">Tot. Incassi</th><th class="num">Pagamenti Cont.</th><th class="num">Cassa Netta</th><th class="num">Cassa Progressiva</th><th>Controllo</th><th>Azioni</th></tr></thead><tbody>
           ${data.days.map((d) => `
             <tr class="${d.is_negative ? 'row-warn' : ''}">
               <td>Giorno ${d.day}</td>
@@ -1087,6 +1156,7 @@
               <td class="num">${eur(d.daily_net_cash)}</td>
               <td class="num"><strong>${eur(d.progressive_cash)}</strong></td>
               <td>${d.is_negative ? '<span class="pill pill-critical">ATTENZIONE CASSA NEGATIVA</span>' : '<span class="pill pill-actual">OK</span>'}</td>
+              <td>${(d.entry_ids || []).length ? `<button class="btn btn-danger btn-sm del-dc-btn" data-ids="${esc((d.entry_ids || []).join(','))}" title="Elimina movimento del giorno">🗑️</button>` : ''}</td>
             </tr>
           `).join('')}
         </tbody></table></div>
@@ -1124,6 +1194,13 @@
       toast('Riporto contanti aggiornato.');
       viewDailyCash();
     });
+    document.querySelectorAll('.del-dc-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Eliminare i movimenti di questo giorno dalla Prima Nota Cassa?')) return;
+      for (const id of b.dataset.ids.split(',').filter(Boolean)) {
+        await api(`/api/records/daily-cash/${id}`, { method: 'DELETE' });
+      }
+      toast('Riga cassa eliminata.'); viewDailyCash();
+    }));
   }
 
   // 7. STAFF
@@ -1133,7 +1210,7 @@
     $('viewContainer').innerHTML = `
       <div class="kpi-grid">
         <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">Ore Totali Lavorate</span>${statusPill(s.status)}</div><div class="kpi-value">${s.total_hours.toFixed(1)} h</div><div class="kpi-exp">Ordinarie: ${s.ordinary_hours} h · Straord.: ${s.overtime_hours} h</div></div>
-        <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">Costo Personale</span></div><div class="kpi-value">${eur(s.personnel_cost)}</div><div class="kpi-exp">Costo medio orario: ${eur(s.avg_hourly_cost)}</div></div>
+        <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">Costo Personale</span></div><div class="kpi-value">${eur(s.personnel_cost)}</div><div class="kpi-exp">Ore: ${eur(s.hours_cost)} · Stipendi/Contr. da Costi: ${eur(s.manual_payroll_costs)}</div></div>
         <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">Incidenza su Fatturato</span></div><div class="kpi-value">${pctPlain(s.personnel_incidence_pct)}</div></div>
         <div class="kpi-card"><div class="kpi-top"><span class="kpi-label">Produttività / Ora</span></div><div class="kpi-value">${eur(s.revenue_per_hour)}</div><div class="kpi-exp">Margine op./ora: ${eur(s.operating_margin_per_hour)}</div></div>
       </div>
@@ -1159,9 +1236,15 @@
         </div>
       </div>
 
-      <div class="card"><div class="card-header"><h3>Riepilogo Dipendenti</h3></div>
-        <div class="table-wrap"><table><thead><tr><th>Dipendente</th>${hasMultiUnits() ? '<th>Centro</th>' : ''}<th>Ruolo</th><th class="num">Ore Ord.</th><th class="num">Straord.</th><th class="num">Costo Tot.</th><th class="num">€/Ora</th></tr></thead><tbody>
-          ${st.employees.map((e) => `<tr><td><strong>${esc(e.full_name)}</strong></td>${hasMultiUnits() ? `<td>${esc(e.business_unit_name)}</td>` : ''}<td>${esc(e.role_title || '')}</td><td class="num">${e.ordinary_hours}</td><td class="num">${e.overtime_hours}</td><td class="num">${eur(e.total_cost)}</td><td class="num">${eur(e.avg_cost_per_hour)}</td></tr>`).join('') || `<tr><td colspan="${hasMultiUnits() ? 7 : 6}" style="color:#64748B">Nessun dipendente inserito.</td></tr>`}
+      <div class="card"><div class="card-header"><div><h3>Riepilogo Dipendenti</h3><p>Le ore registrate aggiornano automaticamente <strong>Costi Fissi → Stipendi</strong> e la <strong>Dashboard</strong></p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Dipendente</th>${hasMultiUnits() ? '<th>Centro</th>' : ''}<th>Ruolo</th><th class="num">Ore Ord.</th><th class="num">Straord.</th><th class="num">Costo Tot.</th><th class="num">€/Ora</th><th>Azioni</th></tr></thead><tbody>
+          ${st.employees.map((e) => `<tr><td><strong>${esc(e.full_name)}</strong></td>${hasMultiUnits() ? `<td>${esc(e.business_unit_name)}</td>` : ''}<td>${esc(e.role_title || '')}</td><td class="num">${e.ordinary_hours}</td><td class="num">${e.overtime_hours}</td><td class="num">${eur(e.total_cost)}</td><td class="num">${eur(e.avg_cost_per_hour)}</td><td><button class="btn btn-danger btn-sm del-emp-btn" data-id="${e.id}" title="Elimina dipendente e relative ore">🗑️</button></td></tr>`).join('') || `<tr><td colspan="${hasMultiUnits() ? 8 : 7}" style="color:#64748B">Nessun dipendente inserito.</td></tr>`}
+        </tbody></table></div>
+      </div>
+
+      <div class="card"><div class="card-header"><div><h3>Registro Ore Lavorate (${(st.recent_entries || []).length})</h3><p>Eliminando una riga si rimuove automaticamente anche il costo collegato in <strong>Costi Fissi → Stipendi</strong></p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Data</th><th>Dipendente</th><th class="num">Ore Ord.</th><th class="num">Straord.</th><th class="num">Costo</th><th>Azioni</th></tr></thead><tbody>
+          ${(st.recent_entries || []).map((h) => `<tr><td>${esc(h.work_date)}</td><td><strong>${esc(h.employee_name || 'Dipendente')}</strong></td><td class="num">${h.ordinary_hours}</td><td class="num">${h.overtime_hours}</td><td class="num">${eur(h.total_cost)}</td><td><button class="btn btn-danger btn-sm del-wh-btn" data-id="${h.id}" title="Elimina ore e costo collegato">🗑️</button></td></tr>`).join('') || '<tr><td colspan="6" style="color:#64748B">Nessuna ora lavorata registrata.</td></tr>'}
         </tbody></table></div>
       </div>
     `;
@@ -1179,8 +1262,18 @@
       const fd = Object.fromEntries(new FormData(e.target).entries());
       fd.employee_id = Number(fd.employee_id); fd.ordinary_hours = Number(fd.ordinary_hours); fd.overtime_hours = Number(fd.overtime_hours);
       await api('/api/records/work-hours', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fd) });
-      toast('Ore registrate.'); viewStaff();
+      toast('Ore registrate e sincronizzate in Costi Fissi → Stipendi.'); viewStaff();
     });
+    document.querySelectorAll('.del-wh-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Eliminare questa registrazione ore e il costo collegato in Stipendi?')) return;
+      await api(`/api/records/work-hours/${b.dataset.id}`, { method: 'DELETE' });
+      toast('Ore e costo collegato eliminati.'); viewStaff();
+    }));
+    document.querySelectorAll('.del-emp-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('Eliminare questo dipendente e tutte le sue ore/costi collegati?')) return;
+      await api(`/api/records/employees/${b.dataset.id}`, { method: 'DELETE' });
+      toast('Dipendente eliminato.'); viewStaff();
+    }));
   }
 
   // 8. COMPARE YOY & STORES
