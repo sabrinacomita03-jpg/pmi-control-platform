@@ -1,6 +1,6 @@
 {
-  "name": "PMI Control Platform — Controllo Aziendale Intelligente",
-  "short_name": "PMI Control",
+  "name": "PMI control — Controllo Aziendale Intelligente",
+  "short_name": "PMI control",
   "description": "Assistente intelligente al controllo di gestione per PMI italiane (100% open source).",
   "start_url": "/",
   "scope": "/",

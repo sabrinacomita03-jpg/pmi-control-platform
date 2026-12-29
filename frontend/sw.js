@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pmi-control-static-v1';
+const CACHE_NAME = 'pmi-control-static-v3';
 const STATIC_ASSETS = [
   '/static/styles.css',
   '/static/app.js',

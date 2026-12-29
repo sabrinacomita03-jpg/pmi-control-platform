@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PMI Control Platform — Controllo Aziendale Intelligente</title>
+  <title>PMI control — Controllo Aziendale Intelligente</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <meta name="theme-color" content="#0F172A">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="PMI Control">
+  <meta name="apple-mobile-web-app-title" content="PMI control">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230F172A'/%3E%3Cpath d='M16 42V28h8v14zm12 0V20h8v22zm12 0V32h8v10z' fill='%2338BDF8'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=2">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230F172A'/%3E%3Crect x='20' y='15' width='6' height='9' rx='2' fill='%237DD3FC'/%3E%3Crect x='29' y='10' width='6' height='14' rx='2' fill='%2338BDF8'/%3E%3Crect x='38' y='13' width='6' height='11' rx='2' fill='%23E0F2FE'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='Arial,sans-serif' font-size='18' font-weight='800' fill='%23FFFFFF'%3EPMI%3C/text%3E%3Ctext x='32' y='54' text-anchor='middle' font-family='Arial,sans-serif' font-size='9' font-weight='700' fill='%237DD3FC'%3Econtrol%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css?v=3">
   <script defer src="/static/vendor/chart.umd.min.js"></script>
 </head>
 <body>
@@ -18,9 +18,12 @@
   <div id="authScreen" class="auth-screen">
     <div class="auth-card">
       <div class="auth-brand">
-        <div class="logo-mark">PC</div>
+        <div class="logo-mark" aria-label="PMI control">
+          <span class="logo-pmi">PMI</span>
+          <span class="logo-control">control</span>
+        </div>
         <div>
-          <h1>PMI Control Platform</h1>
+          <h1>PMI control</h1>
           <p>Assistente intelligente al controllo di gestione per PMI italiane</p>
         </div>
       </div>
@@ -97,7 +100,10 @@
     <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-brand">
-        <div class="logo-mark">PC</div>
+        <div class="logo-mark" aria-label="PMI control">
+          <span class="logo-pmi">PMI</span>
+          <span class="logo-control">control</span>
+        </div>
         <div class="sidebar-brand-text">
           <strong id="sidebarCompanyName">POSELLA WORLD S.r.l.</strong>
           <span id="sidebarUserRole">Owner · Controllo PMI</span>
@@ -193,6 +199,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container"></div>
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>
